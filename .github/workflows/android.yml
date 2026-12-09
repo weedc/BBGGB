@@ -55,8 +55,7 @@ jobs:
           set -e
           tail -150 build.log
           if [ $code -ne 0 ]; then
-            msg=$(grep -E "error:|What went wrong|Exception|FAILED|not found|Could not" -A4 build.log | head -60 | sed ':a;N;$!ba;s/%/%25/g;s///g;s/
-/%0A/g')
+            msg=$(grep -E "error:|What went wrong|Exception|FAILED|not found|Could not" -A4 build.log | head -60 | tr -d "\r" | sed "s/%/%25/g" | awk '{printf "%s%%0A", $0}')
             echo "::error title=APK 빌드 실패::$msg"
             exit 1
           fi
