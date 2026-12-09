@@ -64,3 +64,11 @@ test('알림 붙여넣기는 날짜·가맹점을 읽어 확인함에 추가한�
 test('월 이동으로 해당 월의 지출과 빈 상태를 볼 수 있다', () => {
   render(<App />); fireEvent.click(screen.getByRole('button', { name: '이전 달' })); assert(screen.getByText('2026년 11월')); assert(!screen.queryByText('쿠팡')); assert(screen.getByText('아직 기록된 지출이 없어요')); fireEvent.click(screen.getByRole('button', { name: '다음 달' })); assert(screen.getByText('쿠팡'));
 });
+test('설정에서 여러 알림을 한꺼번에 붙여넣으면 확인할 거래로 모두 들어온다', () => {
+  render(<App />); fireEvent.click(screen.getByRole('button', { name: '설정' })); fireEvent.click(screen.getByRole('button', { name: '지난 카드 알림 한꺼번에 가져오기' }));
+  const dialog = screen.getByRole('dialog'); const at = new Date(Date.now() - 86400000).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }); const md = `${at.slice(5, 7)}/${at.slice(8, 10)}`;
+  fireEvent.change(within(dialog).getByLabelText('또는 붙여넣기'), { target: { value: `삼성1949승인 최*욱\n5,500원 일시불\n${md} 08:10 빵집A\n\n[Web발신]\n삼성5814승인 오*정\n7,700원 일시불\n${md} 09:20 꽃집B` } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '가져오기' }));
+  assert(screen.getByText(/지난 내역 2건을 가져왔어요/));
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!); assert.ok(['빵집A', '꽃집B'].every(m => saved.entries.some((e: { merchant: string; status: string }) => e.merchant === m && e.status === 'pending')));
+});

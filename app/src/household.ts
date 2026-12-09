@@ -110,6 +110,40 @@ export function addNotification(state: HouseholdState, text: string, now = new D
   if (state.entries.some(e => e.fingerprint === entry.fingerprint)) return { state, duplicate: true };
   return { state: { ...state, entries: [entry, ...state.entries] }, duplicate: false };
 }
+/** 카톡 대화 내보내기(갤럭시·아이폰·PC txt/csv)나 여러 알림을 한꺼번에 붙여넣은 글에서 삼성카드 알림을 모두 꺼낸다. */
+const CARD_HEAD = /삼성(?:카드)?\s*\d{4}\s*(?:승인취소|취소|승인)/g;
+const FULL_DATE = /(\d{4})\s*(?:년|[.\-/])\s*(\d{1,2})\s*(?:월|[.\-/])\s*(\d{1,2})/g;
+const NEXT_MESSAGE = /^\s*"?(?:\d{4}\s*(?:년|[.\-/])\s*\d{1,2}|-{3,}|\[[^\]\n]*\]\s*\[)/;
+export function chatChunks(text: string): { text: string; ref?: Date }[] {
+  const src = text.replace(/\r\n?/g, '\n').replace(/[​﻿]/g, '').replace(/""/g, '"');
+  const starts = [...src.matchAll(CARD_HEAD)].map(m => m.index!);
+  return starts.map((start, i) => {
+    const lines = src.slice(start, starts[i + 1] ?? src.length).split('\n');
+    const cut = lines.findIndex((l, n) => n > 0 && NEXT_MESSAGE.test(l));
+    const body = (cut > 0 ? lines.slice(0, cut) : lines).map(l => l.replace(/"\s*,?\s*$/, '').trimEnd()).join('\n').trim().slice(0, 4000);
+    const dates = [...src.slice(0, start).matchAll(FULL_DATE)];
+    const last = dates[dates.length - 1];
+    if (!last) return { text: body };
+    const [y, m, d] = [+last[1], +last[2], +last[3]];
+    if (!validDate(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}T00:00`)) return { text: body };
+    // 내보낸 대화의 날짜 다음 날 0시(한국시간)를 기준으로 읽는다 → 오래된 알림도 연도를 맞춰 읽는다
+    return { text: body, ref: new Date(Date.UTC(y, m - 1, d + 1) - 9 * 3600000) };
+  });
+}
+export type ChatImport = { state: HouseholdState; found: number; added: number; duplicate: number; failed: number; skipped: number };
+export function importChat(state: HouseholdState, text: string, now = new Date(), max = Infinity): ChatImport {
+  let entries = state.entries, found = 0, added = 0, duplicate = 0, failed = 0, skipped = 0;
+  const seen = new Set(entries.map(e => e.fingerprint).filter(Boolean));
+  for (const chunk of chatChunks(text)) {
+    found++;
+    let entry: Entry;
+    try { entry = parseNotification(chunk.text, chunk.ref && chunk.ref < now ? chunk.ref : now); } catch { failed++; continue; }
+    if (seen.has(entry.fingerprint)) { duplicate++; continue; }
+    if (added >= max) { skipped++; continue; }
+    seen.add(entry.fingerprint); entries = [entry, ...entries]; added++;
+  }
+  return { state: added ? { ...state, entries } : state, found, added, duplicate, failed, skipped };
+}
 export const SAMSUNG_SAMPLES = [
   '삼성1949승인 최*욱\n13,900원 일시불\n12/03 10:22 황여사김밥\n누적275,950원',
   '[Web발신]\n삼성5814승인 오*정\n43,020원 일시불\n12/03 01:17 쿠팡\n누적1,101,319원'
