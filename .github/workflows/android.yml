@@ -34,8 +34,14 @@ jobs:
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE" ]; then echo "::error::저장소 Settings → Secrets and variables → Actions에 ANDROID_KEYSTORE를 먼저 넣어주세요"; exit 1; fi
-          echo "$ANDROID_KEYSTORE" | base64 -d > android/app/bbggb-release.p12
+          if [ -z "$ANDROID_KEYSTORE" ]; then
+            echo "::warning::ANDROID_KEYSTORE가 없어 시험용 키로 빌드만 확인하고 릴리스는 올리지 않아요"
+            keytool -genkeypair -keystore android/app/bbggb-release.p12 -storetype pkcs12 -alias bbggb -keyalg RSA -keysize 2048 -validity 1 -storepass bbggb-household -dname "CN=test"
+            echo "PUBLISH=no" >> "$GITHUB_ENV"
+          else
+            echo "$ANDROID_KEYSTORE" | base64 -d > android/app/bbggb-release.p12
+            echo "PUBLISH=yes" >> "$GITHUB_ENV"
+          fi
       - name: APK 빌드
         working-directory: app/android
         env:
@@ -46,6 +52,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon --stacktrace
           cp app/build/outputs/apk/release/app-release.apk ../../bbggb.apk
       - name: 릴리스에 올리기
+        if: env.PUBLISH == 'yes'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
