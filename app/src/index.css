@@ -195,3 +195,7 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .chat-result{margin-top:14px;padding:13px 14px;border-radius:12px;background:var(--banana-soft);display:flex;flex-direction:column;gap:3px;font-size:13px;color:#713f12}
 .chat-result strong{font-size:14px;font-weight:800;color:var(--ink)}
 .sheet-description b{color:var(--ink);font-weight:700}
+/* 안드로이드 앱: 휴대폰 자동 수집 상태 */
+.phone-state{font-size:12px;border-radius:10px;padding:3px 8px;background:#fdecef;color:#c2416b;white-space:nowrap}
+.phone-state.on{background:#eef2ff;color:var(--accent)}
+.settings-row:disabled{opacity:.6}

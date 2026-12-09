@@ -1,0 +1,56 @@
+name: 안드로이드 앱 만들기
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx cap sync android
+      - name: 서명 키 꺼내기
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE" ]; then echo "::error::저장소 Settings → Secrets and variables → Actions에 ANDROID_KEYSTORE를 먼저 넣어주세요"; exit 1; fi
+          echo "$ANDROID_KEYSTORE" | base64 -d > android/app/bbggb-release.p12
+      - name: APK 빌드
+        working-directory: app/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../../bbggb.apk
+      - name: 릴리스에 올리기
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "android-v${{ github.run_number }}" bbggb.apk \
+            --title "우리집 가계부 앱 1.${{ github.run_number }}" \
+            --notes "휴대폰에서 bbggb.apk를 받아 설치하세요. 이미 설치돼 있으면 덮어 설치하면 기록이 그대로 남아요." \
+            --latest

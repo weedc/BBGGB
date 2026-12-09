@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatChunks, importChat, type HouseholdState } from '../src/household';
+import { chatChunks, importChat, importMessages, type HouseholdState } from '../src/household';
 const now = new Date('2026-12-09T20:00:00+09:00');
 const empty = (): HouseholdState => ({ version: 1, sample: false, entries: [] });
 
@@ -86,4 +86,23 @@ test('등록되지 않은 카드·해외 결제는 추가하지 않고 못 읽�
   const text = '2026년 12월 1일 오전 9:00, 삼성카드 : 삼성1234승인 홍*동\n5,000원 일시불\n12/01 09:00 가게\n2026년 12월 1일 오전 9:05, 삼성카드 : 삼성1949승인 최*욱\n10.00USD 일시불\n12/01 09:05 AMAZON';
   const r = importChat(empty(), text, now);
   assert.equal(r.found, 2); assert.equal(r.added, 0); assert.equal(r.failed, 2);
+});
+
+test('앱이 휴대폰에서 읽은 지난 문자는 받은 시각 기준으로 연도를 맞춰 넣는다', () => {
+  const at = (s: string) => +new Date(s + '+09:00');
+  const sms = [
+    { text: '[Web발신]\n삼성5814승인 김*정\n45,000원 일시불\n01/15 12:30 소아과의원\n누적1,234,000원', at: at('2026-01-15T12:30:20') },
+    { text: '[Web발신]\n삼성1949승인 최*욱\n13,900원 일시불\n12/31 23:50 황여사김밥', at: at('2025-12-31T23:50:40') },
+    { text: '[Web발신]\n삼성1949승인 최*욱\n13,900원 일시불\n12/31 23:50 황여사김밥', at: at('2025-12-31T23:51:00') },
+  ];
+  const r = importMessages(empty(), sms, now);
+  assert.deepEqual([r.found, r.added, r.duplicate, r.failed], [3, 2, 1, 0]);
+  assert.deepEqual(r.state.entries.map(e => `${e.person} ${e.at} ${e.merchant} ${e.amount}`).sort(), ['동욱 2025-12-31T23:50 황여사김밥 13900', '윤정 2026-01-15T12:30 소아과의원 45000']);
+  assert.equal(importMessages(r.state, sms, now).added, 0);
+});
+
+test('묶음 알림에 여러 건이 들어 있으면 모두 넣는다', () => {
+  const text = '삼성1949승인 최*욱\n8,000원 일시불\n12/09 08:10 카페\n\n삼성1949승인 최*욱\n21,500원 일시불\n12/09 12:40 점심식당';
+  const r = importMessages(empty(), [{ text, at: +now }], now);
+  assert.equal(r.added, 2);
 });

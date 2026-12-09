@@ -1,0 +1,6 @@
+{
+  "appId": "io.github.weedc.bbggb",
+  "appName": "우리집 가계부",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false }
+}

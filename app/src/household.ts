@@ -132,9 +132,19 @@ export function chatChunks(text: string): { text: string; ref?: Date }[] {
 }
 export type ChatImport = { state: HouseholdState; found: number; added: number; duplicate: number; failed: number; skipped: number };
 export function importChat(state: HouseholdState, text: string, now = new Date(), max = Infinity): ChatImport {
+  return importChunks(state, chatChunks(text), now, max);
+}
+/** 휴대폰 알림·문자 하나하나. at은 받은 시각(ms) */
+export type PhoneMessage = { text: string; at: number };
+/** 앱이 휴대폰에서 직접 읽은 알림·문자를 넣는다. 받은 시각을 기준으로 연도를 맞추므로 오래된 문자도 읽힌다. */
+export function importMessages(state: HouseholdState, messages: PhoneMessage[], now = new Date(), max = Infinity): ChatImport {
+  const chunks = messages.flatMap(m => chatChunks(m.text).map(c => ({ text: c.text, ref: Number.isFinite(m.at) ? new Date(m.at + 60000) : undefined })));
+  return importChunks(state, chunks, now, max);
+}
+function importChunks(state: HouseholdState, chunks: { text: string; ref?: Date }[], now: Date, max: number): ChatImport {
   let entries = state.entries, found = 0, added = 0, duplicate = 0, failed = 0, skipped = 0;
   const seen = new Set(entries.map(e => e.fingerprint).filter(Boolean));
-  for (const chunk of chatChunks(text)) {
+  for (const chunk of chunks) {
     found++;
     let entry: Entry;
     try { entry = parseNotification(chunk.text, chunk.ref && chunk.ref < now ? chunk.ref : now); } catch { failed++; continue; }

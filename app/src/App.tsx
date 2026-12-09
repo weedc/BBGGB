@@ -1,7 +1,8 @@
-import { ArrowDownLeft, ArrowUpRight, Baby, Check, ChevronDown, ChevronLeft, ChevronRight, Bus, Coffee, CreditCard, Download, FileText, Gift, Home, Landmark, List, MoreHorizontal, Plus, Popcorn, Receipt, Stethoscope, Utensils, Search, Settings, ShoppingBag, Trash2, Upload, Wallet, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Baby, Check, ChevronDown, ChevronLeft, ChevronRight, Bus, Coffee, CreditCard, Download, FileText, Gift, Home, Landmark, List, MoreHorizontal, Plus, Popcorn, Receipt, Stethoscope, Utensils, Search, Settings, ShoppingBag, MessageSquare, BellRing, Trash2, Upload, Wallet, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { addNotification, CARDS, importChat, type ChatImport, CATEGORIES, draftEntry, initialState, isState, koreaNow, net, originals, removeEntry, SAMSUNG_SAMPLES, saveEntry, sheetCsv, shiftMonth, STORAGE_KEY, totals, won, type Category, type Entry, type HouseholdState, type Person } from './household';
+import { addNotification, CARDS, importChat, importMessages, type ChatImport, CATEGORIES, draftEntry, initialState, isState, koreaNow, net, originals, removeEntry, SAMSUNG_SAMPLES, saveEntry, sheetCsv, shiftMonth, STORAGE_KEY, totals, won, type Category, type Entry, type HouseholdState, type Person } from './household';
 import { ConflictError, diff, dismissUnparsed, fetchSnapshot, loadRemoteConfig, pushChanges, REMOTE_CACHE_KEY, saveRemoteConfig, validRemoteUrl, type RemoteConfig, type Snapshot, type Unparsed } from './remote';
+import { cardInbox, isApp } from './native';
 
 function loadCache(): HouseholdState {
   try { const v = JSON.parse(localStorage.getItem(REMOTE_CACHE_KEY) || 'null'); if (isState(v)) return v; } catch { /* 캐시는 없어도 된다 */ }
@@ -117,6 +118,46 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false), [chatText, setChatText] = useState(''), [chatName, setChatName] = useState(''), [chatResult, setChatResult] = useState<ChatImport | null>(null), [chatError, setChatError] = useState('');
   const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const [phone, setPhone] = useState<{ listener: boolean; sms: boolean } | null>(null), [smsBusy, setSmsBusy] = useState(false);
+  const pulling = useRef(false), pullRef = useRef(() => {});
+  /** 앱이 휴대폰 알림에서 모아둔 삼성카드 알림을 가계부에 넣는다 */
+  async function pullPhone() {
+    if (!isApp || pulling.current) return;
+    if (remoteRef.current && revRef.current < 0) return; // 서버 기록을 먼저 받은 뒤에 넣는다
+    pulling.current = true;
+    try {
+      const { items } = await cardInbox.pending();
+      if (!items.length) return;
+      const r = importMessages(stateRef.current, items, new Date(), remoteRef.current ? 300 : Infinity);
+      if (r.added && !commit(r.state)) return;
+      if (!r.skipped) await cardInbox.clear({ count: items.length });
+      if (r.added) { setView('home'); setNotice({ text: `카드 알림 ${r.added}건이 확인함에 들어왔어요` }); }
+    } catch { /* 다음에 다시 시도 */ } finally { pulling.current = false; }
+  }
+  pullRef.current = pullPhone;
+  async function refreshPhone() { if (isApp) try { setPhone(await cardInbox.status()); } catch { /* 무시 */ } }
+  useEffect(() => {
+    if (!isApp) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') { pullRef.current(); refreshPhone(); } };
+    const handle = cardInbox.addListener('cardNotification', () => pullRef.current());
+    document.addEventListener('visibilitychange', onVisible);
+    refreshPhone();
+    return () => { document.removeEventListener('visibilitychange', onVisible); handle.then(h => h.remove()).catch(() => {}); };
+  }, []);
+  useEffect(() => { pullRef.current(); }, [sync.at]);
+  async function importSms() {
+    if (smsBusy) return;
+    setSmsBusy(true);
+    try {
+      const { items } = await cardInbox.readSms({ days: 400 });
+      const r = importMessages(stateRef.current, items, new Date(), remoteRef.current ? 300 : Infinity);
+      if (r.added && !commit(r.state)) return;
+      refreshPhone();
+      setNotice({ text: !r.found ? '휴대폰에서 삼성카드 문자를 찾지 못했어요' : r.added ? `지난 카드 문자 ${r.added}건을 가져왔어요${r.skipped ? ' · 한 번 더 누르면 나머지를 가져와요' : ''}` : `새로 넣을 문자가 없어요 (이미 있음 ${r.duplicate}건${r.failed ? `, 못 읽음 ${r.failed}건` : ''})` });
+      if (r.added) { setSettingsOpen(false); setView('home'); }
+    } catch (e) { setNotice({ text: (e as Error).message || '문자를 읽지 못했어요' }); refreshPhone(); }
+    finally { setSmsBusy(false); }
+  }
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), notice.undo ? 9000 : 4500); return () => clearTimeout(timer); }, [notice]);
   function applySnapshot(snap: Snapshot) {
     serverRef.current = snap.entries; revRef.current = snap.rev; setUnparsed(snap.unparsed);
@@ -257,7 +298,7 @@ export default function App() {
     {settingsOpen && <Sheet title="우리집 설정" onClose={() => setSettingsOpen(false)}><div className="settings-couple"><Avatar person="동욱" /><span>동욱과 윤정의 가계부</span><Avatar person="윤정" /></div><label className="field-label">직접 입력할 때 기본 결제자<select value={person} onChange={e => setPerson(e.target.value as Person)}><option>동욱</option><option>윤정</option></select></label>
       <div className="settings-section"><h3>부부 공유</h3>{remote ? <><div className="card-info"><Check size={17} /><span>구글 시트 공유 서버에 연결됨</span><small>{sync.status === 'error' ? '오류' : sync.at ? `${sync.at} 동기화` : '동기화 중'}</small></div>{sync.status === 'error' && <p className="form-error">{sync.error}</p>}<p className="settings-note">두 휴대폰이 같은 기록을 봐요. 확정한 우리돈 내역은 가계부 시트의 월별 탭에도 자동으로 적혀요.</p><button className="settings-row" onClick={() => refreshRemote(false)}><Download size={17} /><span>지금 새로고침</span><ChevronRight size={15} /></button><button className="subtle-button" onClick={disconnect}>이 기기에서 연결 끊기</button></>
         : <><p className="settings-note">현재 기록은 이 브라우저에만 저장돼요. 구글 시트 공유 서버를 연결하면 두 휴대폰이 같은 기록을 보고, 카드 알림도 자동으로 들어와요.</p><label className="field-label">서버 주소<input value={connectForm.url} onChange={e => setConnectForm(f => ({ ...f, url: e.target.value }))} placeholder="https://script.google.com/macros/s/…/exec" autoComplete="off" inputMode="url" /></label><label className="field-label">공유 키<input value={connectForm.token} onChange={e => setConnectForm(f => ({ ...f, token: e.target.value }))} placeholder="setup 실행 로그의 APP_TOKEN" autoComplete="off" type="password" /></label><button className="primary-button" disabled={connecting} onClick={connect}>{connecting ? '연결 중…' : '연결하기'}</button></>}</div>
-      <div className="settings-section"><h3>카드 알림</h3>{CARDS.map(c => { const last = state.entries.filter(e => e.card === c.last4 && e.raw).sort((a, b) => b.at.localeCompare(a.at))[0]; return <div key={c.last4} className="card-info"><CreditCard size={17} /><span>{c.person} · {c.label}</span><small>{!remote ? '연결 전' : last ? `마지막 알림 ${displayDate(last.at)}` : '알림 기다리는 중'}</small></div>; })}{remote && <p className="settings-note">알림이 들어오지 않으면 휴대폰 자동화(MacroDroid·단축어) 설정을 확인해주세요.</p>}<button className="settings-row" onClick={() => { setSettingsOpen(false); setRawOpen(true); }}><FileText size={17} /><span>받은 카드 알림 붙여넣기</span><ChevronRight size={15} /></button><button className="settings-row" onClick={() => { setSettingsOpen(false); setChatResult(null); setChatError(''); setChatOpen(true); }}><Upload size={17} /><span>지난 카드 알림 한꺼번에 가져오기</span><ChevronRight size={15} /></button></div>
+      {isApp && <div className="settings-section"><h3>휴대폰에서 자동으로 가져오기</h3><button className="settings-row" onClick={() => cardInbox.openListenerSettings()}><BellRing size={17} /><span>카드 알림 자동 수집</span><small className={`phone-state ${phone?.listener ? 'on' : ''}`}>{phone?.listener ? '켜짐' : '꺼짐 · 눌러서 켜기'}</small></button><button className="settings-row" disabled={smsBusy} onClick={importSms}><MessageSquare size={17} /><span>{smsBusy ? '문자 읽는 중…' : '휴대폰의 지난 카드 문자 가져오기'}</span><ChevronRight size={15} /></button><p className="settings-note">자동 수집을 켜두면 카톡·문자·카드앱으로 오는 삼성카드 알림이 앱을 열 때 ‘확인할 거래’로 들어와요. 지난 문자는 최근 1년 치를 읽어요. 카톡 알림톡으로만 받은 지난 내역은 카톡이 막아둬서 못 읽어요.</p></div>}<div className="settings-section"><h3>카드 알림</h3>{CARDS.map(c => { const last = state.entries.filter(e => e.card === c.last4 && e.raw).sort((a, b) => b.at.localeCompare(a.at))[0]; return <div key={c.last4} className="card-info"><CreditCard size={17} /><span>{c.person} · {c.label}</span><small>{!remote ? '연결 전' : last ? `마지막 알림 ${displayDate(last.at)}` : '알림 기다리는 중'}</small></div>; })}{remote && <p className="settings-note">알림이 들어오지 않으면 휴대폰 자동화(MacroDroid·단축어) 설정을 확인해주세요.</p>}<button className="settings-row" onClick={() => { setSettingsOpen(false); setRawOpen(true); }}><FileText size={17} /><span>받은 카드 알림 붙여넣기</span><ChevronRight size={15} /></button><button className="settings-row" onClick={() => { setSettingsOpen(false); setChatResult(null); setChatError(''); setChatOpen(true); }}><Upload size={17} /><span>지난 카드 알림 한꺼번에 가져오기</span><ChevronRight size={15} /></button></div>
       <div className="settings-section"><h3>기록 보관하기</h3><button className="settings-row" onClick={() => download(`우리집_가계부_백업_${koreaNow().slice(0, 10)}.json`, storageBlocked ? localStorage.getItem(STORAGE_KEY) || '{}' : JSON.stringify(state, null, 2))}><Download size={17} /><span>전체 기록 백업</span><ChevronRight size={15} /></button>{!remote && <><button className="settings-row" onClick={() => importRef.current?.click()}><Upload size={17} /><span>백업 불러오기</span><ChevronRight size={15} /></button><input ref={importRef} type="file" accept=".json,application/json" hidden onChange={e => restore(e.target.files?.[0])} /></>}<button className="settings-row" onClick={() => download(`우리집_가계부_${month}.csv`, sheetCsv(state.entries, month), 'text/csv;charset=utf-8')}><FileText size={17} /><span>이번 달 엑셀용 CSV</span><ChevronRight size={15} /></button></div>
       {!remote && <div className="settings-section"><h3>새로 시작하기</h3><button className="settings-row" onClick={() => reset(false)}><Trash2 size={17} /><span>기록 비우고 시작</span><ChevronRight size={15} /></button><button className="subtle-button" onClick={() => reset(true)}>예시 데이터 다시 보기</button></div>}</Sheet>}
     {unparsedOpen && <Sheet title="읽지 못한 알림" onClose={() => setUnparsedOpen(false)}><p className="sheet-description">자동으로 읽지 못한 알림이에요. 내용을 보고 직접 기록하거나 지워주세요.</p>{unparsed.map(u => <div key={u.key} className="raw-message unparsed-item"><span>{u.user || '알 수 없음'} · {u.at.replace('T', ' ')}</span><pre>{u.raw}</pre><div className="unparsed-actions"><button className="subtle-button" onClick={() => dismiss(u.key)}>지우기</button><button className="text-button" onClick={() => { dismissAfterSave.current = u.key; setUnparsedOpen(false); setEditor({ ...draftEntry(u.user === '윤정' ? '윤정' : '동욱'), raw: u.raw.slice(0, 4000) }); }}>직접 기록하기<ChevronRight size={13} /></button></div></div>)}{!unparsed.length && <div className="empty-state"><Check size={22} /><strong>모두 정리됐어요</strong></div>}</Sheet>}

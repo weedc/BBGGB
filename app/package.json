@@ -14,6 +14,8 @@
     "pages": "vite build && node scripts/create-gas-page.mjs ../index.html"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
@@ -26,6 +28,7 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@testing-library/react": "^16.3.0",
     "@types/express": "^4.17.21",
     "@types/jsdom": "^30.0.0",
